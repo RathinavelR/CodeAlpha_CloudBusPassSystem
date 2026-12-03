@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-bus-pass-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloud-bus-pass
+  template:
+    metadata:
+      labels:
+        app: cloud-bus-pass
+    spec:
+      containers:
+        - name: web
+          image: codealpha/cloud-bus-pass:latest
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloud-bus-pass-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: cloud-bus-pass
+  ports:
+    - port: 80
+      targetPort: 8000

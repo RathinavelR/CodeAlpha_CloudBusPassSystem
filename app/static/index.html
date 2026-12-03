@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodeAlpha — Cloud-Based Bus Pass System</title>
+  <style>
+    :root { --bg:#0a101f; --card:#121b30; --border:#253352; --text:#e5e7eb; --muted:#9ca3af; --accent:#60a5fa; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:24px; }
+    .wrap { max-width:1160px; margin:0 auto; }
+    h1 { margin:0 0 6px; font-size:1.6rem; }
+    p.sub { margin:0 0 20px; color:var(--muted); }
+    .metrics { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:12px; margin-bottom:20px; }
+    .metric { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+    .metric .v { font-size:1.45rem; font-weight:700; color:var(--accent); }
+    .metric .l { font-size:0.8rem; color:var(--muted); margin-top:4px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+    @media (max-width:920px) { .grid { grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    label { display:block; font-size:0.84rem; color:var(--muted); margin:10px 0 4px; }
+    input, select { width:100%; padding:9px 11px; border-radius:8px; border:1px solid var(--border); background:#0c1427; color:var(--text); }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+    button { background:var(--accent); color:#06142e; border:0; padding:9px 13px; border-radius:8px; font-weight:600; cursor:pointer; }
+    button.sec { background:#1e293b; color:var(--text); border:1px solid var(--border); }
+    button.warn { background:rgba(245,158,11,0.2); color:#fcd34d; border:1px solid var(--warn); }
+    pre { background:#070c17; border:1px solid var(--border); border-radius:8px; padding:11px; font-size:0.79rem; overflow:auto; max-height:190px; }
+    table { width:100%; border-collapse:collapse; font-size:0.82rem; }
+    th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); }
+    .pill { padding:2px 7px; border-radius:999px; font-size:0.72rem; font-weight:600; background:rgba(34,197,94,0.2); color:#86efac; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Cloud-Based Bus Pass System</h1>
+  <p class="sub">CodeAlpha Task 3 — Anti-tamper server pricing, HMAC-signed anti-theft passes, cloud recovery, and dynamic server auto-scaling.</p>
+
+  <div class="metrics" id="clusterMetrics"></div>
+
+  <div class="grid">
+    <div class="card">
+      <h3 style="margin-top:0">1. Book Cloud Bus Pass</h3>
+      <form id="bookForm">
+        <label>Passenger Name</label><input id="p_name" required value="Rohan Verma" />
+        <label>Passenger Email (for Cloud Recovery)</label><input id="p_email" type="email" required value="rohan@student.edu" />
+        <label>Route</label><select id="p_route"></select>
+        <label>Pass Tier</label>
+        <select id="p_tier">
+          <option value="SINGLE">SINGLE (1.0x)</option>
+          <option value="DAILY">DAILY (2.2x)</option>
+          <option value="WEEKLY">WEEKLY (10.5x)</option>
+          <option value="MONTHLY_STUDENT" selected>MONTHLY_STUDENT (28.0x)</option>
+          <option value="MONTHLY_REGULAR">MONTHLY_REGULAR (36.0x)</option>
+        </select>
+        <label>Promo Code (Optional: CLOUD10 or STUDENT15)</label><input id="p_promo" value="STUDENT15" />
+        <div class="row">
+          <button type="submit">Book Authoritative Pass</button>
+          <button type="button" class="warn" onclick="testPriceTamper()">Simulate Price Tampering</button>
+        </div>
+      </form>
+      <pre id="bookOut">Book a pass to receive your HMAC-signed digital ticket...</pre>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">2. Dynamic Server Auto-Scaler & Pass Verification</h3>
+      <div class="row" style="margin-top:0; margin-bottom:12px;">
+        <button type="button" onclick="simulateSpike(25)">Simulate Traffic Spike (25 reqs)</button>
+        <button type="button" class="sec" onclick="coolDown()">Cool Down & Scale In</button>
+      </div>
+      <table>
+        <thead><tr><th>Server Node</th><th>Status</th><th>CPU Load</th><th>Served</th></tr></thead>
+        <tbody id="nodesBody"></tbody>
+      </table>
+
+      <h3 style="margin-top:16px">Verify Anti-Theft Pass</h3>
+      <label>Pass Code</label><input id="v_code" placeholder="CA-PASS-..." />
+      <label>HMAC Signature</label><input id="v_sig" placeholder="Auto-filled after booking" />
+      <div class="row">
+        <button type="button" onclick="verifyPass()">Verify Pass Signature</button>
+        <button type="button" class="sec" onclick="recoverByEmail()">Recover by Email</button>
+      </div>
+      <pre id="verifyOut">Ready for verification or cloud recovery...</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+async function loadRoutes() {
+  const data = await fetch('/api/routes').then(r => r.json());
+  document.getElementById('p_route').innerHTML = data.routes.map(r =>
+    `<option value="${r.route_code}">${r.route_code}: ${r.origin} → ${r.destination} (Base ₹${r.base_fare})</option>`
+  ).join('');
+}
+
+async function refreshCluster() {
+  const c = await fetch('/api/cluster/status').then(r => r.json());
+  document.getElementById('clusterMetrics').innerHTML = `
+    <div class="metric"><div class="v">${c.active_healthy_replicas} / ${c.max_replicas}</div><div class="l">Active Cloud Servers</div></div>
+    <div class="metric"><div class="v">${c.average_cpu_load_pct}%</div><div class="l">Cluster Avg CPU Load</div></div>
+    <div class="metric"><div class="v">${c.recent_scaling_events.length}</div><div class="l">Auto-Scaling Events</div></div>
+  `;
+  document.getElementById('nodesBody').innerHTML = c.nodes.map(n => `
+    <tr><td><code>${n.node_id}</code></td><td><span class="pill">${n.status}</span></td><td>${n.cpu_load_pct}%</td><td>${n.total_requests_served}</td></tr>
+  `).join('');
+}
+
+document.getElementById('bookForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = {
+    passenger_name: document.getElementById('p_name').value,
+    passenger_email: document.getElementById('p_email').value,
+    route_code: document.getElementById('p_route').value,
+    pass_tier: document.getElementById('p_tier').value,
+    promo_code: document.getElementById('p_promo').value || null
+  };
+  const r = await fetch('/api/passes/book', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await r.json();
+  document.getElementById('bookOut').textContent = `HTTP ${r.status}\n` + JSON.stringify(data, null, 2);
+  if (data.pass) {
+    document.getElementById('v_code').value = data.pass.pass_code;
+    document.getElementById('v_sig').value = data.pass.hmac_signature;
+  }
+  refreshCluster();
+});
+
+async function testPriceTamper() {
+  const body = {
+    passenger_name: document.getElementById('p_name').value,
+    passenger_email: document.getElementById('p_email').value,
+    route_code: document.getElementById('p_route').value,
+    pass_tier: document.getElementById('p_tier').value,
+    client_quoted_price: 1.00
+  };
+  const r = await fetch('/api/passes/book', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await r.json();
+  document.getElementById('bookOut').textContent = `HTTP ${r.status} (Tamper Blocked)\n` + JSON.stringify(data, null, 2);
+}
+
+async function simulateSpike(n) {
+  const data = await fetch('/api/cluster/simulate-spike', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ concurrent_requests: n })
+  }).then(r => r.json());
+  document.getElementById('verifyOut').textContent = JSON.stringify(data, null, 2);
+  refreshCluster();
+}
+
+async function coolDown() {
+  const data = await fetch('/api/cluster/cool-down', { method:'POST' }).then(r => r.json());
+  document.getElementById('verifyOut').textContent = JSON.stringify(data, null, 2);
+  refreshCluster();
+}
+
+async function verifyPass() {
+  const r = await fetch('/api/passes/verify', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ pass_code: document.getElementById('v_code').value, hmac_signature: document.getElementById('v_sig').value })
+  });
+  document.getElementById('verifyOut').textContent = `HTTP ${r.status}\n` + JSON.stringify(await r.json(), null, 2);
+}
+
+async function recoverByEmail() {
+  const email = encodeURIComponent(document.getElementById('p_email').value);
+  const data = await fetch(`/api/passes/recover?email=${email}`).then(r => r.json());
+  document.getElementById('verifyOut').textContent = JSON.stringify(data, null, 2);
+}
+
+loadRoutes();
+refreshCluster();
+</script>
+</body>
+</html>
